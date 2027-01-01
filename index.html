@@ -115,9 +115,11 @@
       <button id="btn-settings" class="icon-btn" aria-label="Pengaturan">⚙︎</button>
     </div>
 
+    <div id="mic-lost" class="mic-lost hidden">🔇 Suara terputus. Berhenti dan rekam ulang.</div>
     <div id="zoom-label" class="zoom-label hidden"></div>
 
     <div class="rec-bottom">
+      <div id="mic-status" class="mic-status hidden" role="status"></div>
       <div id="zoom-row" class="zoom-row"></div>
       <div class="speed-row">
         <button id="btn-slower" class="icon-btn small" aria-label="Lebih lambat">−</button>
@@ -155,8 +157,8 @@
         </label>
         <label class="row">Volume suara
           <select id="set-boost">
-            <option value="off">Asli (tanpa penguat)</option>
-            <option value="medium">Keras (disarankan)</option>
+            <option value="off">Asli, langsung dari mikrofon (disarankan)</option>
+            <option value="medium">Keras</option>
             <option value="high">Sangat keras</option>
           </select>
         </label>
@@ -192,7 +194,7 @@
     </div>
     <video id="playback" playsinline controls></video>
     <div id="clip-tabs" class="clip-tabs hidden"></div>
-    <p id="no-audio" class="hint small warn hidden">⚠︎ Video ini tidak ada suaranya. Coba rekam ulang; kalau terus terjadi, kabari kami.</p>
+    <p id="no-audio" class="hint small warn hidden">⚠︎ Video ini tidak ada suaranya. Tutup aplikasi sepenuhnya, buka lagi, lalu rekam ulang.</p>
     <div class="review-actions">
       <button id="btn-retake" class="btn">↺ Rekam ulang</button>
       <button id="btn-save" class="btn primary">⬇︎ Simpan video</button>
