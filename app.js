@@ -12,7 +12,7 @@ const DEFAULT_SETTINGS = {
   speed: 4,
   countdown: true,
   voiceProcessing: false,
-  boost: 'medium',
+  boost: 'off',
   autoSave: true,
   mirror: false,
   quality: '1080',
@@ -39,6 +39,14 @@ function save(key, value) {
 let scripts = load(STORE_SCRIPTS, []);
 let settings = Object.assign({}, DEFAULT_SETTINGS, load(STORE_SETTINGS, {}));
 let currentId = null;
+
+// Penguat suara lama ("Keras") aktif secara bawaan dan bisa menghasilkan video
+// bisu di iPhone. Sekali saja, pindahkan ke perekaman langsung dari mikrofon.
+if (!settings.directMic) {
+  settings.boost = 'off';
+  settings.directMic = true;
+  save(STORE_SETTINGS, settings);
+}
 
 const TEMPLATE = `[HOOK – 3 detik pertama]
 Kalian yang sering ngalamin *masalahnya di sini*, wajib lihat ini!
@@ -227,7 +235,7 @@ $('set-voice').addEventListener('change', () => {
   // Pengaturan mikrofon baru berlaku setelah mikrofon dibuka ulang.
   if (videoTrack && !recording) {
     if (audioTrack) audioTrack.stop();
-    ensureAudio();
+    ensureAudio().then(checkMic);
   }
 });
 bindSetting('set-mirror', 'mirror', 'checked', Boolean);
@@ -374,16 +382,103 @@ async function startCamera() {
 function replaceAudio(track) {
   if (audioTrack && audioTrack !== track) audioTrack.stop();
   audioTrack = track;
+  if (track) track.onmute = track.onunmute = track.onended = updateMicWarning;
   connectMic();
+  updateMicWarning();
+}
+
+function micAlive() {
+  return !!audioTrack && audioTrack.readyState === 'live' && !audioTrack.muted;
+}
+
+// Peringatan langsung bila iPhone memutus mikrofon di tengah rekaman.
+function updateMicWarning() {
+  const mixerStopped = audioCtx && audioCtx.state !== 'running';
+  $('mic-lost').classList.toggle('hidden', !(recording && !switching && (!micAlive() || mixerStopped || !recTrack || recTrack.readyState !== 'live')));
+}
+
+// ---------- Cek suara ----------
+
+// Mikrofon yang hidup selalu menangkap sedikit desis, walau ruangan hening.
+// Di bawah batas ini berarti tidak ada suara yang masuk sama sekali.
+const SILENCE_PEAK = 0.0002;
+
+// true: ada suara, false: bisu, null: tidak bisa dipastikan.
+// Memakai OfflineAudioContext supaya pengaturan audio iPhone tidak tersentuh.
+async function blobHasSound(blob) {
+  const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+  if (!OAC || !blob.size) return null;
+  try {
+    const data = await blob.arrayBuffer();
+    const oac = new OAC(1, 1, 48000);
+    const audio = await new Promise((resolve, reject) => {
+      const p = oac.decodeAudioData(data, resolve, reject);
+      if (p) p.catch(reject);
+    });
+    for (let c = 0; c < audio.numberOfChannels; c++) {
+      const samples = audio.getChannelData(c);
+      for (let i = 0; i < samples.length; i++) if (Math.abs(samples[i]) > SILENCE_PEAK) return true;
+    }
+    return false;
+  } catch (e) {
+    return null;
+  }
+}
+
+// Merekam contoh suara 1 detik lalu memeriksa isinya, sebelum video direkam.
+async function sampleMic() {
+  if (!micAlive()) return false;
+  if (!window.MediaRecorder) return null;
+  try {
+    const rec = new MediaRecorder(new MediaStream([audioTrack]));
+    const parts = [];
+    rec.ondataavailable = (e) => e.data && e.data.size && parts.push(e.data);
+    const stopped = new Promise((resolve) => (rec.onstop = resolve));
+    rec.start();
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    if (rec.state !== 'inactive') rec.stop();
+    await Promise.race([stopped, new Promise((resolve) => setTimeout(resolve, 2000))]);
+    return await blobHasSound(new Blob(parts, { type: rec.mimeType }));
+  } catch (e) {
+    return null;
+  }
+}
+
+let micCheck = Promise.resolve(null);
+
+function showMicStatus(state) {
+  const el = $('mic-status');
+  el.textContent = { checking: '🎙 Mengecek suara…', ok: '🎙 Suara masuk ✓', silent: '🔇 Suara tidak masuk', unknown: '' }[state];
+  el.classList.toggle('bad', state === 'silent');
+  el.classList.toggle('hidden', state === 'unknown');
+}
+
+function checkMic() {
+  const track = audioTrack;
+  showMicStatus('checking');
+  const run = micCheck.then(sampleMic).then((ok) => {
+    if (track === audioTrack) showMicStatus(ok === null ? 'unknown' : ok ? 'ok' : 'silent');
+    return ok;
+  });
+  micCheck = run;
+  return run;
+}
+
+// Bila bisu, mikrofon dibuka ulang dan dicek sekali lagi sebelum menyerah.
+async function micReady() {
+  if ((await micCheck) !== false && micAlive()) return true;
+  if (audioTrack) audioTrack.stop();
+  await ensureAudio();
+  return (await checkMic()) !== false;
 }
 
 async function ensureAudio() {
-  if (audioTrack && audioTrack.readyState === 'live' && !audioTrack.muted) return;
+  if (micAlive()) return;
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints() });
     replaceAudio(stream.getAudioTracks()[0] || null);
   } catch (e) {
-    // Tetap merekam tanpa suara; layar hasil akan memberi peringatan.
+    // micReady() menahan rekaman bila mikrofon tidak bisa dibuka.
   }
 }
 
@@ -433,6 +528,8 @@ async function restartCamera(newFacing) {
     watchFrames();
     $('btn-flip').disabled = false;
     $('btn-shutter').disabled = false;
+    updateMicWarning();
+    if (!recording && !starting && videoTrack) checkMic();
   }
 }
 
@@ -642,6 +739,7 @@ async function openRecorder() {
   applySettings();
   setScroll(0);
   showMessage('');
+  silentTakeOk = false;
   zoomLevel = 1;
   $('cam').style.setProperty('--zoom', 1);
 
@@ -651,6 +749,7 @@ async function openRecorder() {
   }
   try {
     await startCamera();
+    checkMic();
     requestWakeLock();
   } catch (e) {
     showMessage('Izin kamera/mikrofon ditolak. Buka Pengaturan iPhone → Safari → Kamera & Mikrofon → Izinkan, lalu coba lagi.');
@@ -677,6 +776,7 @@ $('btn-rec-close').onclick = closeRecorder;
 const canvas = document.createElement('canvas');
 const ctx = canvas.getContext('2d');
 let recording = false; // satu sesi rekam, dari tombol rekam sampai tombol stop
+let recTrack = null;   // track suara yang dipakai klip yang sedang direkam
 let recorder = null;   // { rec, done } untuk klip yang sedang direkam
 let micInfo = '';      // ringkasan pemrosesan mikrofon saat merekam
 let sessionStored = Promise.resolve([]); // id rekaman sesi terakhir di penyimpanan aplikasi
@@ -750,6 +850,7 @@ let audioDest = null;
 let audioSrc = null;
 let audioIn = null;
 let boostGain = null;
+let mixerMeter = null;
 
 function useAudioMixer() {
   return canvasMode() || settings.boost !== 'off';
@@ -760,6 +861,7 @@ function prepareAudioMixer() {
   if (!AC) return;
   if (!audioCtx) {
     audioCtx = new AC({ sampleRate: 48000 });
+    audioCtx.onstatechange = updateMicWarning;
     audioDest = audioCtx.createMediaStreamDestination();
 
     const comp = audioCtx.createDynamicsCompressor();
@@ -778,7 +880,9 @@ function prepareAudioMixer() {
     limiter.attack.value = 0.001;
     limiter.release.value = 0.1;
 
+    mixerMeter = audioCtx.createAnalyser();
     comp.connect(boostGain).connect(limiter).connect(audioDest);
+    limiter.connect(mixerMeter);
     audioIn = comp;
   }
   applyBoost();
@@ -792,7 +896,26 @@ function closeAudioMixer() {
   if (!audioCtx) return;
   if (audioSrc) audioSrc.disconnect();
   audioCtx.close().catch(() => {});
-  audioCtx = audioDest = audioSrc = audioIn = boostGain = null;
+  audioCtx = audioDest = audioSrc = audioIn = boostGain = mixerMeter = null;
+}
+
+// Penguat hanya dipakai bila suaranya terbukti keluar. Bila tidak dalam 1,5 detik,
+// dimatikan, dan rekaman mengambil suara langsung dari mikrofon.
+async function verifyMixer() {
+  if (!audioCtx) return;
+  connectMic();
+  const samples = new Float32Array(mixerMeter.fftSize);
+  const until = performance.now() + 1500;
+  while (performance.now() < until) {
+    if (audioCtx.state === 'running') {
+      mixerMeter.getFloatTimeDomainData(samples);
+      if (samples.some((v) => Math.abs(v) > SILENCE_PEAK)) return;
+    } else {
+      audioCtx.resume().catch(() => {});
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  closeAudioMixer();
 }
 
 function applyBoost() {
@@ -820,7 +943,7 @@ function micSummary() {
   const on = ['echoCancellation', 'noiseSuppression', 'autoGainControl'].filter((k) => s[k] === true);
   const names = { echoCancellation: 'peredam gema', noiseSuppression: 'peredam bising', autoGainControl: 'volume otomatis' };
   const processing = on.length ? on.map((k) => names[k]).join(', ') + ' AKTIF' : 'pemrosesan mati';
-  const boost = { off: 'asli', medium: 'keras', high: 'sangat keras' }[settings.boost];
+  const boost = audioCtx ? { off: 'asli', medium: 'keras', high: 'sangat keras' }[settings.boost] : 'asli';
   return `${processing} · volume ${boost}` + (s.sampleRate ? ` · ${s.sampleRate / 1000} kHz` : '');
 }
 
@@ -839,6 +962,7 @@ function startRecorder() {
   }
   const audio = recordingAudioTrack();
   if (audio) tracks.push(audio);
+  recTrack = audio;
   micInfo = micSummary();
 
   const mimeType = pickMimeType();
@@ -904,6 +1028,7 @@ function updateTimer() {
 }
 
 let starting = false;
+let silentTakeOk = false; // pengguna sudah diperingatkan dan tetap ingin merekam
 
 async function startSession() {
   if (!videoTrack || starting) return;
@@ -916,8 +1041,18 @@ async function startSession() {
   if (useAudioMixer()) prepareAudioMixer();
   else closeAudioMixer();
   setScrolling(false);
+  showMessage('');
+  if (!silentTakeOk && !(await micReady())) {
+    closeAudioMixer();
+    silentTakeOk = true;
+    showMessage('🔇 Suara tidak masuk, jadi rekaman belum dimulai. Tutup aplikasi lain yang memakai mikrofon dan lepas headset Bluetooth, lalu tutup aplikasi ini sepenuhnya dan buka lagi. Ketuk tombol rekam sekali lagi bila tetap ingin merekam tanpa suara.');
+    starting = false;
+    $('btn-shutter').disabled = false;
+    return;
+  }
   await countdown();
   await ensureAudio();
+  await verifyMixer();
   // Pastikan kamera masih mengirim gambar sebelum mulai merekam.
   if (cameraStalled()) await restartCamera(facing);
   stallCount = 0;
@@ -927,6 +1062,7 @@ async function startSession() {
   clips = [];
   recording = true;
   startRecorder();
+  updateMicWarning();
 
   recordStart = Date.now();
   updateTimer();
@@ -939,6 +1075,7 @@ async function startSession() {
 async function stopSession(keep = true) {
   if (!recording) return;
   recording = false;
+  updateMicWarning();
   clearInterval(timerId);
   $('rec-timer').classList.add('hidden');
   $('btn-shutter').classList.remove('recording');
@@ -985,7 +1122,11 @@ function videoFileName(blob, index) {
   return `affiliate-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}${part}.${ext}`;
 }
 
+let playToken = 0;
+
 function playClip(index) {
+  const token = ++playToken;
+  const clip = clips[index];
   const pb = $('playback');
   if (pb.src) URL.revokeObjectURL(pb.src);
   pb.src = URL.createObjectURL(clips[index]);
@@ -996,6 +1137,11 @@ function playClip(index) {
     // Safari bisa melaporkan jumlah track suara; browser lain dilewati.
     if (pb.audioTracks && pb.audioTracks.length === 0) $('no-audio').classList.remove('hidden');
   };
+  blobHasSound(clip).then((ok) => {
+    if (token !== playToken) return;
+    if (ok === false) $('no-audio').classList.remove('hidden');
+    if (ok === null) $('clip-format').textContent += ' · suara tidak terbaca, putar dulu untuk mengecek';
+  });
   $('clip-tabs').querySelectorAll('button').forEach((b, i) => b.classList.toggle('primary', i === index));
 }
 

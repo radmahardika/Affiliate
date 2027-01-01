@@ -100,7 +100,12 @@ async function refreshGalleryButton() {
   }
 }
 
+let galleryGen = 0;
+const soundById = new Map(); // hasil cek suara; rekamannya sendiri tidak ditulis ulang
+
 async function renderGallery() {
+  const gen = ++galleryGen;
+  const soundLabels = [];
   const list = $('video-list');
   list.querySelectorAll('video').forEach((v) => URL.revokeObjectURL(v.src));
   list.innerHTML = '';
@@ -129,7 +134,7 @@ async function renderGallery() {
       <div class="video-row">
         <div class="info">
           <div class="title">${escapeHtml(v.title)}</div>
-          <div class="meta">${formatDate(v.created)} · ${formatSize(v.size)} · ${v.exported ? '<span class="ok">✓ sudah disimpan</span>' : 'belum disimpan ke Foto'}</div>
+          <div class="meta">${formatDate(v.created)} · ${formatSize(v.size)} · ${v.exported ? '<span class="ok">✓ sudah disimpan</span>' : 'belum disimpan ke Foto'}<span class="sound"></span></div>
         </div>
         <button class="btn small ghost btn-play" aria-label="Putar">▶︎</button>
         <button class="btn small ghost danger btn-del" aria-label="Hapus rekaman">🗑</button>
@@ -163,7 +168,20 @@ async function renderGallery() {
       renderGallery();
     };
     list.appendChild(li);
+    soundLabels.push([v, li.querySelector('.sound')]);
   });
+
+  // Satu per satu agar memori HP tidak penuh.
+  for (const [v, el] of soundLabels) {
+    if (gen !== galleryGen || !$('view-gallery').classList.contains('active')) return;
+    if (!soundById.has(v.id)) {
+      el.textContent = ' · mengecek suara…';
+      soundById.set(v.id, await blobHasSound(v.blob));
+    }
+    const ok = soundById.get(v.id);
+    el.textContent = ok === null ? ' · ❓ suara tidak terbaca, coba putar' : ok ? ' · 🔊 ada suara' : ' · 🔇 tanpa suara';
+    el.classList.toggle('warn', ok === false);
+  }
 }
 
 function openGallery() {

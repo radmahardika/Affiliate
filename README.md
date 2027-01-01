@@ -14,6 +14,7 @@ Web app teleprompter untuk merekam video affiliate di iPhone. Teks naskah tampil
 - Teks bergulir otomatis; ketuk untuk jeda, geser untuk memindah posisi, atur kecepatan
 - Hitung mundur 3-2-1, ukuran huruf dan tinggi area teks bisa diatur
 - Rekaman otomatis tersimpan di aplikasi (menu 🎞 Rekaman); menu "Simpan Video" terbuka otomatis setelah rekam untuk memasukkan ke galeri Foto
+- Mikrofon dicek sebelum merekam; rekaman ditahan bila suara tidak masuk, dan tiap rekaman tersimpan ditandai ada/tanpa suara
 - Bisa dipasang di layar utama dan dipakai offline
 
 ## Pemakaian di iPhone
