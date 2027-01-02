@@ -150,12 +150,15 @@ async function renderGallery() {
       const video = document.createElement('video');
       video.controls = true;
       video.playsInline = true;
-      video.src = URL.createObjectURL(v.blob);
       li.appendChild(video);
-      video.play().catch(() => {});
+      // Rekaman versi lama dirapikan durasinya saat dibuka; aslinya tidak diubah.
+      fixMp4(v.blob).then(({ blob }) => {
+        video.src = URL.createObjectURL(blob);
+        video.play().catch(() => {});
+      });
     };
     li.querySelector('.btn-save').onclick = async () => {
-      const result = await shareVideos([new File([v.blob], v.name, { type: v.type })]);
+      const result = await shareVideos([new File([(await fixMp4(v.blob)).blob], v.name, { type: v.type })]);
       if (result === 'shared' || result === 'downloaded') {
         await markExported([v.id]).catch(() => {});
         renderGallery();

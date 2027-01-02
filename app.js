@@ -782,6 +782,7 @@ let micInfo = '';      // ringkasan pemrosesan mikrofon saat merekam
 let sessionStored = Promise.resolve([]); // id rekaman sesi terakhir di penyimpanan aplikasi
 let sessionShared = false; // rekaman sesi terakhir sudah dikirim ke menu Simpan
 let clips = [];
+const clipInfo = new WeakMap(); // durasi dan kelancaran tiap klip
 let recordStart = 0;
 let timerId = null;
 let drawing = false;
@@ -995,8 +996,11 @@ async function finishRecorder() {
   if (!r) return;
   recorder = null;
   if (r.rec.state !== 'inactive') r.rec.stop();
-  const blob = await r.done;
-  if (blob.size) clips.push(blob);
+  const { blob, info } = await fixMp4(await r.done);
+  if (blob.size) {
+    clips.push(blob);
+    clipInfo.set(blob, info);
+  }
 }
 
 function countdown() {
@@ -1124,6 +1128,14 @@ function videoFileName(blob, index) {
 
 let playToken = 0;
 
+function clipSummary(blob) {
+  const i = clipInfo.get(blob);
+  if (!i) return '';
+  const num = (n, d) => n.toFixed(d).replace('.', ',');
+  const video = i.fps ? ` · ${num(i.fps, 0)} gambar/dtk · jeda terlama ${num(i.longestGap, 2)} dtk` : '';
+  return `Durasi ${num(i.seconds, 1)} dtk${video} · `;
+}
+
 function playClip(index) {
   const token = ++playToken;
   const clip = clips[index];
@@ -1132,7 +1144,7 @@ function playClip(index) {
   pb.src = URL.createObjectURL(clips[index]);
   $('no-audio').classList.add('hidden');
   const stalls = stallCount ? ` · ⚠︎ kamera terhenti ${stallCount}× lalu disambung ulang` : '';
-  $('clip-format').textContent = `Format: ${clips[index].type || 'tidak diketahui'} · Mic: ${micInfo}${stalls}`;
+  $('clip-format').textContent = `${clipSummary(clip)}Format: ${clips[index].type || 'tidak diketahui'} · Mic: ${micInfo}${stalls}`;
   pb.onloadedmetadata = () => {
     // Safari bisa melaporkan jumlah track suara; browser lain dilewati.
     if (pb.audioTracks && pb.audioTracks.length === 0) $('no-audio').classList.remove('hidden');
